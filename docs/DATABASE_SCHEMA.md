@@ -863,6 +863,12 @@ The following field definitions are transcribed from the approved technical spec
 | `metadata` | `JSONB` | NULL |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL; append-only |
 
+**Append-only enforcement.** There are three layers, with different strength:
+
+1. **Application:** `AuditService` (Reporting & Audit) is the only writer and only inserts. Events are written in the caller's transaction, so they commit or roll back with the change they describe.
+2. **Database triggers** (migration `c3d1f7a92b10`): `audit_events_reject_update_delete` (`BEFORE UPDATE OR DELETE`, per row) and `audit_events_reject_truncate` (`BEFORE TRUNCATE`, per statement) call `audit_events_reject_modification()`, which raises SQLSTATE `42501` (`insufficient_privilege`) with the message "audit_events is append-only". This stops ordinary `UPDATE`, `DELETE` and `TRUNCATE` from any client, including application bugs and ad-hoc SQL.
+3. **Remaining limitation:** the triggers do not stop a database owner or superuser, who can disable triggers (`ALTER TABLE … DISABLE TRIGGER`, `session_replication_role = replica`), drop them or alter the schema. The application currently connects as the owning role. Full protection requires a separate least-privilege application role with only `INSERT` and `SELECT` on `audit_events`; this is deferred to deployment hardening (see `IMPLEMENTATION_PLAN.md`). Integration-test cleanup bypasses the triggers only inside its own `SET LOCAL session_replication_role = replica` transaction.
+
 ## 5. Approved supporting tables and launch amendments
 
 These additions are explicit decisions, not part of the original 51-table inventory.
@@ -987,7 +993,7 @@ Add these columns to the original `background_jobs` definition:
 
 | Tables / columns | Index |
 |---|---|
-| `users.email` | Unique index on normalized email. |
+| `users.email` | Unique index on normalized email; check constraint `ck_users_email_normalized` (`email = lower(btrim(email))`) rejects rows that bypassed normalization. |
 | `projects.slug` | Unique index. |
 | `project_memberships` | Unique `(project_id, user_id)`; index `(user_id, status)`. |
 | `models` | Unique `(provider_id, slug)`; index `(model_family, status)`. |

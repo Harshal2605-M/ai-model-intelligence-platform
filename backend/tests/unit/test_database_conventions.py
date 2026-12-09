@@ -48,9 +48,18 @@ def test_base_metadata_uses_naming_convention() -> None:
     assert Base.metadata.naming_convention == NAMING_CONVENTION
 
 
-def test_application_metadata_has_no_tables_yet() -> None:
-    # T2 must not create business tables; identity tables arrive in T3.
-    assert Base.metadata.tables == {}
+def test_application_metadata_contains_only_approved_t3_tables() -> None:
+    # T3 adds identity and audit tables only; projects and later domains come in T4+.
+    import app.model_registry  # noqa: F401 - registers every model
+
+    assert set(Base.metadata.tables) == {
+        "users",
+        "platform_roles",
+        "user_platform_roles",
+        "refresh_sessions",
+        "email_verification_tokens",
+        "audit_events",
+    }
 
 
 def test_uuid_primary_key_convention() -> None:

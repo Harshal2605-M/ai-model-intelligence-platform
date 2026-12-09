@@ -1,17 +1,17 @@
 """Application settings loaded from environment variables.
 
 Only settings used by implemented features are declared here; later tasks add
-their own (database, Redis, providers, storage) when they are implemented.
+their own (providers, storage, ...) when they are implemented.
 Unrelated variables in the environment or `.env` file are ignored.
 """
 
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -24,6 +24,13 @@ MIN_SECRET_KEY_LENGTH = 32
 # Approved driver: synchronous SQLAlchemy 2.0 with psycopg 3 (docs/DECISIONS.md D6).
 DATABASE_DRIVER = "postgresql+psycopg"
 REDIS_URL_SCHEMES = ("redis://", "rediss://")
+
+# A refresh-session family expires at most seven days after login (DECISIONS.md T3-D5).
+MAX_REFRESH_TOKEN_EXPIRE_DAYS = 7
+
+# Email delivery adapters selectable by configuration. `None` means no provider is
+# configured; the development outbox is refused outside development (T3-D3).
+EmailBackend = Literal["development_outbox"]
 
 _PLACEHOLDER_SECRET_VALUES = frozenset(
     {
@@ -85,6 +92,19 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     redis_timeout_seconds: float = Field(default=2.0, gt=0, le=60)
 
+    access_token_expire_minutes: int = Field(default=30, ge=1, le=60)
+    refresh_token_expire_days: int = Field(
+        default=MAX_REFRESH_TOKEN_EXPIRE_DAYS, ge=1, le=MAX_REFRESH_TOKEN_EXPIRE_DAYS
+    )
+    # Must stay true outside development; development may disable it explicitly.
+    auth_require_email_verification: bool = True
+    email_verification_token_expire_hours: int = Field(default=24, ge=1, le=72)
+    # Browser origins allowed to call the cookie-using auth endpoints. Comma-separated.
+    auth_allowed_origins: Annotated[tuple[str, ...], NoDecode] = ("http://localhost:5173",)
+
+    email_backend: EmailBackend | None = None
+    email_outbox_dir: Path = Path("storage/email-outbox")
+
     @field_validator("database_url")
     @classmethod
     def _require_psycopg_postgres_url(cls, value: SecretStr) -> SecretStr:
@@ -106,6 +126,23 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_URL must start with redis:// or rediss://")
         return value
 
+    @field_validator("auth_allowed_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("auth_allowed_origins")
+    @classmethod
+    def _require_exact_origins(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in value:
+            if origin == "*" or not origin.startswith(("http://", "https://")):
+                raise ValueError("AUTH_ALLOWED_ORIGINS entries must be http(s) origins, not '*'")
+            if origin.endswith("/"):
+                raise ValueError("AUTH_ALLOWED_ORIGINS entries must not end with '/'")
+        return value
+
     @property
     def is_development(self) -> bool:
         return self.app_env is AppEnvironment.DEVELOPMENT
@@ -125,6 +162,14 @@ class Settings(BaseSettings):
             problems.append(
                 f"SECRET_KEY must be a non-placeholder value of at least "
                 f"{MIN_SECRET_KEY_LENGTH} characters when APP_ENV={self.app_env.value}"
+            )
+        if not self.auth_require_email_verification:
+            problems.append(
+                f"AUTH_REQUIRE_EMAIL_VERIFICATION must be true when APP_ENV={self.app_env.value}"
+            )
+        if self.email_backend == "development_outbox":
+            problems.append(
+                f"EMAIL_BACKEND=development_outbox is not allowed when APP_ENV={self.app_env.value}"
             )
         if problems:
             raise ValueError("; ".join(problems))

@@ -12,6 +12,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
+import app.model_registry  # noqa: F401 - the drift check must see every model
 from app.infrastructure.database import Base
 
 pytestmark = pytest.mark.integration

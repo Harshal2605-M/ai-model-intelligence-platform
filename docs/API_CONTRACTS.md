@@ -7,7 +7,7 @@
 **OpenAPI:** Generate OpenAPI 3.1 from the implemented FastAPI/Pydantic models. The complete OpenAPI JSON does not exist until generated from the running application.
 
 ## 1. Contract rules
-- Authentication: short-lived Bearer access token plus rotating/revocable refresh-session token.
+- Authentication: short-lived Bearer access token plus rotating/revocable refresh-session token. The access token is returned in the response body and sent as `Authorization: Bearer <token>`. The refresh token travels only in an HttpOnly cookie (Section 7.7) and is never returned in a body. Every authenticated request re-checks that the token's session is active and the user is active, so logout and session revocation take effect immediately.
 - Production registration: email verification is required before login; development may explicitly disable verification. `POST /auth/verify-email` consumes a single-use token.
 - Authorization: project membership and role are enforced server-side for every project resource, including resources addressed by un-nested IDs.
 - Resource lookup: return 404 for a non-member to conceal project resource existence; return 403 to an active member who lacks the required role.
@@ -51,10 +51,18 @@ Clients must branch on `error.code`; `error.message` is human-readable text.
 
 | Code | HTTP status | Returned when | Behavior |
 |---|---|---|---|
+| `INVALID_VERIFICATION_TOKEN` | 400 | An email-verification token is unknown, expired or already consumed | Message: "The verification token is invalid or has expired."; the three cases are not distinguished. |
+| `UNAUTHENTICATED` | 401 | Missing, malformed, expired or revoked access token; invalid login credentials; missing or invalid refresh cookie | Bearer-protected routes add `WWW-Authenticate: Bearer`. Login uses one message for unknown email, wrong password and inactive account: "Invalid email or password." |
+| `REFRESH_TOKEN_REUSED` | 401 | An already-rotated refresh token is presented | The whole session family is revoked and the refresh cookie is cleared; the user must log in again. |
+| `FORBIDDEN` | 403 | The authenticated user lacks the required platform role, or a cookie-using auth request fails the Origin/Fetch-Metadata check | Message: "You do not have permission to perform this action." |
+| `EMAIL_NOT_VERIFIED` | 403 | Correct credentials, but email verification is required and not complete | Returned only after the password is verified, so it does not reveal whether an email is registered. |
 | `RESOURCE_NOT_FOUND` | 404 | No route matches the request path, or a resource is not found or is concealed from a non-member | Message: "The requested resource was not found."; `details` is empty. |
+| `CONFLICT` | 409 | The request conflicts with current state (for example a platform role already assigned, or revoking the last `PLATFORM_ADMIN`) | `details` is empty. |
+| `EMAIL_ALREADY_REGISTERED` | 409 | Registration with a normalized email that already has an account | |
+| `RATE_LIMITED` | 429 | A rate limit for the endpoint was exceeded | `Retry-After` header gives the seconds until the window resets. |
 | `METHOD_NOT_ALLOWED` | 405 | The path exists but does not support the HTTP method | Message: "The HTTP method is not allowed for this resource."; `details` is empty; the `Allow` response header lists the supported methods. |
 | `VALIDATION_ERROR` | 422 | Path, query, header or body parameters fail Pydantic validation, including a malformed JSON body | Message: "The request failed validation."; `details` contains one item per failed field. The rejected input value is never echoed. |
-| `DEPENDENCY_UNAVAILABLE` | 503 | A required dependency is unreachable (readiness probe) | Message: "A required dependency is unavailable."; `details` contains one item per unavailable dependency: `{"field": "<dependency>", "message": "Dependency is unavailable.", "type": "dependency_unavailable"}`. Connection strings, hosts and driver errors are never returned. |
+| `DEPENDENCY_UNAVAILABLE` | 503 | A required dependency is unreachable (readiness probe, rate limiter) or not configured (email delivery) | Message: "A required dependency is unavailable."; `details` contains one item per unavailable dependency: `{"field": "<dependency>", "message": "Dependency is unavailable.", "type": "dependency_unavailable"}`. Connection strings, hosts and driver errors are never returned. |
 | `INTERNAL_ERROR` | 500 | An unexpected, unhandled server error occurs | Message: "An unexpected internal error occurred."; `details` is empty. Exception type, message and stack trace are never returned, in any environment; they are logged server-side with the request ID. |
 
 Each `VALIDATION_ERROR` detail item has this shape:
@@ -117,6 +125,7 @@ This catalog preserves the route surface from the approved technical specificati
 | `GET` | `/health/ready` | Readiness probe (PostgreSQL and Redis) | Public | `200` |
 | `POST` | `/auth/register` | Register account | Public | `201` |
 | `POST` | `/auth/verify-email` | Verify email address using a single-use token | Public | `200` |
+| `POST` | `/auth/resend-verification` | Issue a new verification email; same response whether or not the email exists | Public | `200` |
 | `POST` | `/auth/login` | Authenticate user | Public | `200` |
 | `POST` | `/auth/refresh` | Rotate refresh token | Refresh token | `200` |
 | `POST` | `/auth/logout` | Revoke refresh/session | Authenticated | `204` |
@@ -402,6 +411,55 @@ Reports whether this instance can serve traffic: PostgreSQL must answer a trivia
 
 Both responses carry the `X-Request-ID` header. The failure reason is logged server-side with the request ID and exception type only.
 
+### 7.7 Authentication
+
+All paths are under `/api/v1/auth`. Request bodies reject unknown fields. Emails are normalized (trimmed, lower-cased) before use. Rate limits are listed in `DECISIONS.md` T3-D14; exceeding one returns `429 RATE_LIMITED` with `Retry-After`. If the rate limiter's store is unreachable the endpoint returns `503 DEPENDENCY_UNAVAILABLE`.
+
+**Refresh cookie.** Name `refresh_token`; `HttpOnly`; `SameSite=Strict`; `Path=/api/v1/auth`; `Secure` outside development; `Max-Age` = seconds until the session family's hard expiry (seven days after login, never extended). Responses that carry tokens also send `Cache-Control: no-store`.
+
+**Origin check.** Login, refresh and logout return `403 FORBIDDEN` when `Sec-Fetch-Site` is `cross-site`, or when an `Origin` header is present and not in the configured allow-list.
+
+**User profile** (returned by register and `/auth/me`):
+
+```json
+{
+  "id": "uuid",
+  "email": "user@example.com",
+  "full_name": "Ada Lovelace",
+  "email_verified_at": null,
+  "platform_roles": ["STANDARD_USER"],
+  "created_at": "2026-12-09T10:00:00Z"
+}
+```
+
+**Token response** (returned by login and refresh):
+
+```json
+{ "access_token": "<jwt>", "token_type": "bearer", "expires_in": 1800 }
+```
+
+| Endpoint | Request | Success | Errors |
+|---|---|---|---|
+| `POST /register` | `{"email", "password" (12–128 chars), "full_name" (1–150 chars)}` | `201`, user profile. A verification email is sent. | `409 EMAIL_ALREADY_REGISTERED`, `422`, `429`, `503` (no email provider configured) |
+| `POST /verify-email` | `{"token"}` | `200`, `{"email_verified_at": "<timestamp>"}`. The token is consumed. | `400 INVALID_VERIFICATION_TOKEN`, `422`, `429` |
+| `POST /resend-verification` | `{"email"}` | `200`, `{"message": "If an unverified account exists for this email, a verification email has been sent."}` — identical whether or not the account exists or is already verified | `422`, `429`, `503` (no email provider configured) |
+| `POST /login` | `{"email", "password"}` | `200`, token response; sets the refresh cookie and starts a new session family | `401 UNAUTHENTICATED`, `403 EMAIL_NOT_VERIFIED`, `403 FORBIDDEN` (origin), `422`, `429` |
+| `POST /refresh` | No body; refresh cookie | `200`, token response; replaces the refresh cookie. The presented token is rotated and cannot be used again. | `401 UNAUTHENTICATED` (missing, unknown, expired or revoked token, or inactive user), `401 REFRESH_TOKEN_REUSED` (family revoked, cookie cleared), `403 FORBIDDEN` (origin), `429` |
+| `POST /logout` | No body; Bearer access token | `204`; revokes the token's session and clears the refresh cookie. The access token stops working immediately. | `401 UNAUTHENTICATED`, `403 FORBIDDEN` (origin) |
+| `GET /me` | Bearer access token | `200`, user profile | `401 UNAUTHENTICATED` |
+
+### 7.8 Platform roles
+
+Requires a Bearer access token for a user holding `PLATFORM_ADMIN`; otherwise `401 UNAUTHENTICATED` or `403 FORBIDDEN`. Platform roles are read from the database on every request, so assignment and revocation take effect immediately.
+
+| Endpoint | Request | Success | Errors |
+|---|---|---|---|
+| `GET /platform/roles` | — | `200`, `{"items": [{"id", "name", "description"}]}`. The seeded role set is small and fixed, so this list is not paginated. | `401`, `403` |
+| `POST /users/{user_id}/platform-roles` | `{"role_id"}` | `201`, `{"user_id", "role": {"id", "name", "description"}, "assigned_at", "assigned_by"}` | `401`, `403`, `404 RESOURCE_NOT_FOUND` (user or role), `409 CONFLICT` (already assigned), `422` |
+| `DELETE /users/{user_id}/platform-roles/{role_id}` | — | `204` | `401`, `403`, `404 RESOURCE_NOT_FOUND` (assignment does not exist), `409 CONFLICT` (would remove the last `PLATFORM_ADMIN`), `422` |
+
+Assignments and revocations are recorded in `audit_events`.
+
 ## 8. OpenAPI 3.1 requirements
 - FastAPI generates the canonical OpenAPI 3.1 document from Pydantic request/response models.
 - Keep a reviewed snapshot at `docs/api/openapi.json`; fail CI if generated specification changes unexpectedly.
@@ -422,3 +480,5 @@ Both responses carry the `X-Request-ID` header. The failure reason is logged ser
 ## 10. Source and implementation status
 
 This file is the route and behavior contract baseline, not a generated OpenAPI document. The actual `openapi.json` is not complete until generated from the implemented FastAPI application and validated in CI.
+
+**Generated snapshot status (T3).** `docs/api/openapi.json` is generated from the application with `python -m app.openapi_export` (run from `backend/`; `--check` fails if it is out of date). It contains only implemented operations: the health probes (7.5, 7.6), authentication (7.7) and platform roles (7.8). Section 6 routes that are not implemented yet are absent. Contract tests fail if the snapshot drifts from the application, if an operation is missing from the section 6 catalog, or if its success status differs from the catalog. Every operation documents the `X-Request-ID` response header and a `500 INTERNAL_ERROR` response through the shared components `#/components/headers/X-Request-ID` and `#/components/responses/InternalError`, and the bearer scheme declares `bearerFormat: JWT`. Section 8 items not yet reflected in the snapshot: shared components for the other error responses and for parameters (those responses are documented per operation), the `PaginationMeta`, `Project`, `Membership`, `JobStatus`, `RunSummary` and `ReleaseDecision` schemas, and CI credentials. The user schema is named `UserProfile`, not `User`.

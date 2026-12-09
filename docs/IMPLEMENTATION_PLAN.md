@@ -15,8 +15,8 @@
 1. Documentation baseline and approved decisions (complete before coding).
 2. T1 backend application foundation.
 3. T2 database and Docker infrastructure foundation.
-4. T3 identity, refresh sessions, email verification and platform-role seed/bootstrap.
-5. T4 projects, memberships, authorization and minimal audit service.
+4. T3 identity, refresh sessions, email verification, platform roles/bootstrap and minimal audit service.
+5. T4 projects, memberships and project authorization.
 6. T5 local storage adapter and safety tests.
 7. T6 shared Celery/Redis job infrastructure and job status API.
 8. T7 model catalog and benchmark foundation.
@@ -53,16 +53,25 @@
 - Short-lived access JWTs; hashed refresh-session persistence, rotation, logout/revocation and reuse detection.
 - Email verification token persistence; development bypass only by explicit setting; production requires verified email.
 - One-time secure CLI bootstrap for first platform administrator.
-- `/auth/register`, `/auth/verify-email`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`.
+- `/auth/register`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`.
+- Refresh token in an HttpOnly, `SameSite=Strict` cookie scoped to `/api/v1/auth`, with Origin/Fetch-Metadata checks.
+- `EmailSender` interface with in-memory test adapter and development-only file outbox.
+- Redis-backed rate limits for login, registration, verification, resend and refresh.
+- Platform-role endpoints: `GET /platform/roles`, `POST /users/{user_id}/platform-roles`, `DELETE /users/{user_id}/platform-roles/{role_id}`.
+- `AuditService` interface and minimal writer to `audit_events`; identity actions are audited through it.
+- Decisions: `DECISIONS.md` T3-D1 to T3-D16 and the implementation interpretations recorded there.
+- `audit_events` is protected by database triggers against `UPDATE`, `DELETE` and `TRUNCATE`.
 
-**Acceptance:** password hashes are Argon2id; raw tokens never persist/log; refresh rotation/revocation/reuse tests pass; expired/consumed verification tokens fail; production login blocks unverified users; bootstrap is not exposed over HTTP.
+**Deferred (security review):** a separate least-privilege PostgreSQL role for the application (no `UPDATE`/`DELETE`/`TRUNCATE` on `audit_events`, no DDL), with migrations run as the owner. Impact: until then a compromised application connection running as the owner could disable the audit triggers. Follow-up: deployment hardening, before any production deployment.
+
+**Acceptance:** password hashes are Argon2id; raw tokens never persist/log; refresh rotation/revocation/reuse tests pass (reuse revokes the whole family); logout invalidates the access token immediately; expired/consumed verification tokens fail; production login blocks unverified users; rate limits return 429; non-admins cannot manage platform roles; sensitive identity actions are audited without secrets; bootstrap is not exposed over HTTP; tests run against real PostgreSQL and Redis.
 
 ### T4 — Projects, memberships, authorization and audit
 - Projects/memberships; project creation and OWNER membership in one transaction.
 - Enforce at least one active OWNER and transactional ownership transfer.
 - Role matrix from `DECISIONS.md`; self-approval restriction is applied when suite review is implemented.
 - Resource-to-project lookup for un-nested IDs; 404 for non-members, 403 for members without permission.
-- `AuditService` interface and minimal writer to `audit_events`; Identity/Projects emit events through it.
+- Membership and ownership changes are audited through the `AuditService` delivered in T3.
 - Cross-project composite FK and authorization tests.
 
 **Acceptance:** no project without owner membership; cannot remove last owner; cross-project access denied; non-member/member status distinction correct; sensitive membership changes audited with redaction.

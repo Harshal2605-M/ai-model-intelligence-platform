@@ -8,13 +8,10 @@ open connection via `config.attributes["connection"]`.
 from alembic import context
 from sqlalchemy import Connection
 
+import app.model_registry  # noqa: F401 - registers every model on Base.metadata
 from app.config import get_settings
 from app.core.logging import configure_logging
 from app.infrastructure.database import Base, create_db_engine
-
-# Import ORM model modules here as they are added, so that autogenerate and the
-# migration drift test can see their tables, e.g.:
-#     import app.modules.identity.models
 
 config = context.config
 target_metadata = Base.metadata

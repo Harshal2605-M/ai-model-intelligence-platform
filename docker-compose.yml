@@ -20,6 +20,8 @@ x-backend-common: &backend-common
     # Container-network addresses override the localhost URLs in `.env`.
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
     REDIS_URL: redis://redis:6379/0
+    # The image's /app is read-only for the non-root user; the outbox is for development only.
+    EMAIL_OUTBOX_DIR: /tmp/email-outbox
 
 services:
   postgres:

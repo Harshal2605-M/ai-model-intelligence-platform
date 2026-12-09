@@ -1,7 +1,7 @@
 """Application errors and the handlers that render them as error envelopes."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from http import HTTPStatus
 
@@ -33,6 +33,12 @@ class ErrorCode(StrEnum):
     INTERNAL_ERROR = "INTERNAL_ERROR"
     UPSTREAM_ERROR = "UPSTREAM_ERROR"
     DEPENDENCY_UNAVAILABLE = "DEPENDENCY_UNAVAILABLE"
+    # Identity (API_CONTRACTS.md section 3.1).
+    # S105: error-code names, not secrets.
+    INVALID_VERIFICATION_TOKEN = "INVALID_VERIFICATION_TOKEN"  # noqa: S105
+    REFRESH_TOKEN_REUSED = "REFRESH_TOKEN_REUSED"  # noqa: S105
+    EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED"
+    EMAIL_ALREADY_REGISTERED = "EMAIL_ALREADY_REGISTERED"
 
 
 _CODE_BY_STATUS: dict[int, ErrorCode] = {
@@ -63,6 +69,12 @@ _MESSAGE_BY_CODE: dict[ErrorCode, str] = {
     ErrorCode.INTERNAL_ERROR: "An unexpected internal error occurred.",
     ErrorCode.UPSTREAM_ERROR: "An external provider or target returned an error.",
     ErrorCode.DEPENDENCY_UNAVAILABLE: "A required dependency is unavailable.",
+    ErrorCode.INVALID_VERIFICATION_TOKEN: "The verification token is invalid or has expired.",
+    ErrorCode.REFRESH_TOKEN_REUSED: (
+        "The refresh token was already used. All sessions from this login were revoked."
+    ),
+    ErrorCode.EMAIL_NOT_VERIFIED: "The email address has not been verified.",
+    ErrorCode.EMAIL_ALREADY_REGISTERED: "An account with this email address already exists.",
 }
 
 
@@ -79,8 +91,8 @@ def default_message(code: ErrorCode) -> str:
 class AppError(Exception):
     """Base class for expected, client-safe failures raised by application services.
 
-    `message` and `details` are returned to the client, so they must never contain
-    secrets or internal diagnostics.
+    `message`, `details` and `headers` are returned to the client, so they must never
+    contain secrets or internal diagnostics.
     """
 
     def __init__(
@@ -90,11 +102,13 @@ class AppError(Exception):
         status_code: int,
         message: str | None = None,
         details: Sequence[ErrorDetail] = (),
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         self.code = code
         self.status_code = status_code
         self.message = message or default_message(code)
         self.details = tuple(details)
+        self.headers = dict(headers) if headers else None
         super().__init__(self.message)
 
 
@@ -107,6 +121,7 @@ async def handle_app_error(request: Request, exc: Exception) -> Response:
         code=exc.code,
         message=exc.message,
         details=exc.details,
+        headers=exc.headers,
     )
 
 

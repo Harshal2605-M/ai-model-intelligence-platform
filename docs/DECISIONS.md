@@ -45,6 +45,45 @@
 - Local storage adapter/factory follows; model catalog/benchmark foundation comes after identity/projects.
 - Frontend scaffold and CI are added after API/backend foundations are stable.
 
+## T3 identity and authentication decisions (approved 9 December 2026)
+
+| ID | Topic | Decision |
+|---|---|---|
+| T3-D1 | Scope | T3: registration, email verification, resend verification, login, logout, `/auth/me`, access tokens, refresh rotation and reuse detection, platform roles and role endpoints, admin bootstrap CLI, minimal `AuditService` and `audit_events`. Projects, memberships, ownership rules and project-level authorization remain in T4. |
+| T3-D2 | Refresh-token transport | HttpOnly cookie, `SameSite=Strict`, `Path=/api/v1/auth`, `Secure` outside development. The refresh token is never returned in a response body or readable by frontend JavaScript. Origin/CSRF protections apply to cookie-using endpoints. |
+| T3-D3 | Email delivery | `EmailSender` interface, in-memory test adapter and development-only file outbox. Outside development the development adapter is refused until a real provider is configured. |
+| T3-D4 | Access-token validity | Every authenticated request checks that the token's refresh session is not revoked or expired and that the user is active. Logout therefore invalidates the access token immediately. |
+| T3-D5 | Session lifetime | A refresh-session family has a hard expiry of seven days from login; rotation never extends it. |
+| T3-D6 | Reuse detection | Strict: presenting an already-rotated refresh token revokes the complete session family. No grace period. |
+| T3-D7 | Email normalization | Trim surrounding whitespace and lower-case the whole address; uniqueness applies to the normalized value. |
+| T3-D8 | Password policy | 12 to 128 characters, no composition rules, Argon2id hashing. |
+| T3-D9 | Duplicate registration | `409 EMAIL_ALREADY_REGISTERED`. |
+| T3-D10 | Login errors | One message for unknown email and incorrect password. |
+| T3-D11 | Default platform role | `STANDARD_USER` is explicitly assigned at registration. |
+| T3-D12 | Admin bootstrap | One-time CLI. Password from an interactive prompt or stdin, never a command-line argument. Refuses when any `PLATFORM_ADMIN` exists. The bootstrapped admin's email is marked verified. The action is audited. |
+| T3-D13 | IP address and user agent | Stored as NULL in `refresh_sessions` and `audit_events` until a retention and trusted-proxy policy is approved. |
+| T3-D14 | Rate limits (Redis counters, `429 RATE_LIMITED`) | Login: 10 per 15 minutes per normalized email + IP. Registration: 5 per hour per IP. Email verification: 10 per hour per IP. Resend verification: 3 per hour per normalized email + IP. Refresh: 30 per 15 minutes per session. |
+| T3-D15 | Resend verification | `POST /auth/resend-verification` returns the same response whether or not the email exists, and is rate limited. |
+| T3-D16 | Contracts and error codes | As documented in `API_CONTRACTS.md` sections 3.1 and 7.7–7.8. |
+
+### Implementation interpretations (recorded for review)
+
+These follow from the decisions above; they are written down so they are not silent choices.
+
+1. **Refresh rate-limit key.** Rotation replaces the session row on every refresh, so "per session" is keyed by the refresh-session **family** (one login).
+2. **Rate limiter unavailable.** If Redis cannot be reached, rate-limited endpoints fail closed with `503 DEPENDENCY_UNAVAILABLE`.
+3. **Rate-limit keys** contain a SHA-256 digest of the email/IP, never the raw values.
+4. **Email provider absent.** `EMAIL_BACKEND` is unset by default. When unset, registration and resend return `503 DEPENDENCY_UNAVAILABLE` before writing anything; `EMAIL_BACKEND=development_outbox` is rejected at startup outside development.
+5. **Origin/CSRF protection** for login, refresh and logout (the endpoints that set, use or clear the cookie): reject when `Sec-Fetch-Site: cross-site`, or when an `Origin` header is present and not in `AUTH_ALLOWED_ORIGINS`. Requests without `Origin` (non-browser clients) rely on `SameSite=Strict`.
+6. **Outside development**, `AUTH_REQUIRE_EMAIL_VERIFICATION` must be `true`.
+7. **Audited identity actions:** user registered, email verified, login succeeded, logout, refresh-token reuse detected (family revoked), platform role assigned, platform role revoked, platform admin bootstrapped. Failed logins are not written to `audit_events` (the attempted email may be mistyped personal data); they are counted by the rate limiter.
+8. **Audit records are written in the same transaction** as the change they describe, through `AuditService`; `audit_events` has no foreign keys so history survives later deletions, as the schema specifies.
+9. **Last platform administrator.** Revoking `PLATFORM_ADMIN` from the only remaining holder returns `409 CONFLICT`, mirroring the "last active OWNER" rule for projects, so the platform cannot be left without an administrator through the API.
+   - **Locking (security review fix).** Every platform-role assignment and revocation first locks the `PLATFORM_ADMIN` assignment rows in `user_id` order: `FOR UPDATE` when revoking `PLATFORM_ADMIN`, `FOR SHARE` otherwise. While holding that lock it re-checks that the actor is still an administrator (`403 FORBIDDEN` if not) and, for admin revocation, recounts the holders. An administrator demoted by a concurrent request therefore cannot complete an in-flight role change, and concurrent revocations cannot remove the last administrator.
+10. **`GET /platform/roles` is not paginated**: it returns the small, seeded role set as `{"items": [...]}`.
+11. **Bootstrap CLI refuses an email that already has an account**; it only creates a new administrator account.
+12. **Access tokens are bound to one refresh-session row** (`sid` claim). Because of T3-D4, an access token stops working as soon as its refresh token is rotated, so clients must switch to the access token returned by `/auth/refresh`.
+
 ## Open decisions — do not guess
 
 ### O1. Release-policy version schema (blocks Day 3 release management)

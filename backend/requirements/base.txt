@@ -10,8 +10,18 @@ anyio==4.16.0
     # via
     #   fastapi
     #   starlette
+argon2-cffi==25.1.0
+    # via -r requirements/base.in
+argon2-cffi-bindings==26.2.0
+    # via argon2-cffi
+cffi==2.1.1
+    # via argon2-cffi-bindings
 click==8.5.1
     # via uvicorn
+dnspython==2.9.2
+    # via email-validator
+email-validator==2.4.0
+    # via -r requirements/base.in
 fastapi==0.166.0
     # via -r requirements/base.in
 greenlet==3.5.6 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'
@@ -19,7 +29,9 @@ greenlet==3.5.6 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or 
 h11==0.16.0
     # via uvicorn
 idna==3.21
-    # via anyio
+    # via
+    #   anyio
+    #   email-validator
 mako==1.4.3
     # via alembic
 markupsafe==3.0.4
@@ -30,6 +42,8 @@ psycopg==3.3.10
     # via -r requirements/base.in
 psycopg-binary==3.3.10 ; implementation_name != 'pypy'
     # via psycopg
+pycparser==3.12 ; implementation_name != 'PyPy'
+    # via cffi
 pydantic==2.14.4
     # via
     #   -r requirements/base.in
@@ -38,6 +52,8 @@ pydantic==2.14.4
 pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
+    # via -r requirements/base.in
+pyjwt==2.15.1
     # via -r requirements/base.in
 python-dotenv==1.2.4
     # via pydantic-settings

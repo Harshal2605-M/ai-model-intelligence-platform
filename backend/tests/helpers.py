@@ -2,12 +2,14 @@
 
 from typing import Any
 
+import argon2
 import httpx
 from fastapi import FastAPI
 from pydantic import BaseModel
 
 from app.config import Settings
 from app.core.exceptions import AppError, ErrorCode
+from app.core.security import PasswordHasher
 from app.shared.schemas import ErrorDetail
 
 TEST_SECRET_KEY = "test-only-secret-key-0123456789abcdef0123"
@@ -38,6 +40,13 @@ def make_settings(**overrides: Any) -> Settings:
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
+
+
+def cheap_password_hasher() -> PasswordHasher:
+    """Still Argon2id, with minimal cost so tests stay fast. Never use outside tests."""
+    return PasswordHasher(
+        argon2.PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, type=argon2.Type.ID)
+    )
 
 
 def api_client(app: FastAPI) -> httpx.AsyncClient:
