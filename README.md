@@ -1,48 +1,36 @@
-
 # AI Model Intelligence & Reliability Platform
 
 An AI-powered platform to recommend suitable LLMs, generate and manage chatbot test suites, evaluate chatbot reliability, identify failures, detect regressions, and enforce CI/CD release gates.
 
-## Product Vision
-
 **Select the right model. Test the chatbot. Integrate the tests. Prove reliability. Release with confidence.**
 
-## Core Capabilities
+## Product boundary
+The platform evaluates an existing external chatbot through its API. It does not require the target chatbot's source code and is not another general-purpose RAG chatbot. RAG is used internally to ground generated tests in uploaded knowledge documents.
 
-- LLM model discovery and recommendation.
-- Model benchmark and pricing intelligence.
-- Knowledge-grounded chatbot test generation.
-- Versioned test suite management and human approval.
-- Integration with existing chatbots through REST APIs.
-- Automated chatbot evaluation and failure diagnosis.
-- Regression tracking and comparison.
-- CI/CD release decisions: PASS, BLOCK, REVIEW_REQUIRED, ERROR.
-- Reporting, audit history, and observability.
+## Core capabilities
+- Model catalog, benchmark/pricing intelligence and evidence-backed recommendations.
+- Knowledge-grounded test generation with human review and immutable suite versions.
+- REST connectors for existing chatbots and asynchronous test execution.
+- Deterministic and LLM-judge evaluation, failure diagnosis and regression tracking.
+- Fail-closed CI/CD release decisions: PASS, BLOCK, REVIEW_REQUIRED or ERROR.
+- Reporting, audit and observability.
 
-## Architecture
+## Approved technology baseline
+React, TypeScript, Tailwind CSS, Vite, Python 3.12, FastAPI, Pydantic v2, PostgreSQL, SQLAlchemy 2.0, Alembic, Qdrant, Redis, Celery, LangGraph, Groq, Gemini, Docker, GitHub Actions and OpenTelemetry. See `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
 
-The platform follows a modular monolith architecture with independently scalable background workers.
-
-### Technology Stack
-
-| Layer | Technology |
+## Documentation
+| Document | Purpose |
 |---|---|
-| Frontend | React, TypeScript, Tailwind CSS |
-| Backend | Python, FastAPI |
-| ORM | SQLAlchemy 2.0 |
-| Migrations | Alembic |
-| Database | PostgreSQL |
-| Vector Database | Qdrant |
-| Background Jobs | Celery, Redis |
-| Agent Orchestration | LangGraph |
-| LLM Providers | Groq, Gemini |
-| Testing | pytest, HTTPX |
-| Containers | Docker |
-| CI/CD | GitHub Actions |
-| Future Cloud | Microsoft Azure |
+| [`CLAUDE.md`](./CLAUDE.md) | Claude Code project instructions |
+| [`PRD.md`](./docs/PRD.md) | Product requirements |
+| [`ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | System architecture |
+| [`DATABASE_SCHEMA.md`](./docs/DATABASE_SCHEMA.md) | Restored 51-table baseline plus approved launch amendments |
+| [`API_CONTRACTS.md`](./docs/API_CONTRACTS.md) | REST route and behavior contracts |
+| [`TESTING_STRATEGY.md`](./docs/TESTING_STRATEGY.md) | Test layers and 11 CI quality gates |
+| [`IMPLEMENTATION_PLAN.md`](./docs/IMPLEMENTATION_PLAN.md) | Bounded task sequence and acceptance criteria |
+| [`DECISIONS.md`](./docs/DECISIONS.md) | Approved decisions and open issues |
 
-## Repository Structure
-
+## Repository structure
 ```text
 ai-model-intelligence-platform/
 ├── backend/
@@ -58,36 +46,5 @@ ai-model-intelligence-platform/
 └── README.md
 ```
 
-## Documentation
-
-| Document | Purpose |
-|---|---|
-| [CLAUDE.md](./CLAUDE.md) | Coding rules and Claude Code instructions |
-| [PRD.md](./docs/PRD.md) | Product requirements |
-| [ARCHITECTURE.md](./docs/ARCHITECTURE.md) | System architecture |
-| [DATABASE_SCHEMA.md](./docs/DATABASE_SCHEMA.md) | Database schema |
-| [API_CONTRACTS.md](./docs/API_CONTRACTS.md) | API contracts |
-| [TESTING_STRATEGY.md](./docs/TESTING_STRATEGY.md) | Testing standards |
-| [IMPLEMENTATION_PLAN.md](./docs/IMPLEMENTATION_PLAN.md) | Implementation roadmap |
-
-## Development Principles
-
-- Follow modular architecture and clear module boundaries.
-- Keep business logic out of API routers.
-- Validate all external inputs.
-- Enforce project-level authorization.
-- Never store raw secrets in the database or Git.
-- Use versioned and reproducible AI evaluations.
-- Make background jobs retryable and idempotent.
-- Require automated tests for meaningful changes.
-- Fail closed for CI/CD release decisions.
-
-## Project Status
-
-**Phase:** Documentation and repository foundation.
-
-Implementation has not started.
-
-## License
-
-To be decided.
+## Project status
+Documentation and repository foundation are complete. Backend/frontend implementation has not started. The next bounded task is T1: backend application foundation.

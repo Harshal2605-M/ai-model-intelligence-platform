@@ -123,3 +123,12 @@ Track recommendation evidence coverage and reproducibility; generation candidate
 
 ## 12. Open decisions to make explicit
 Refresh-session persistence, invitation and email-verification flows, immutable evaluator/policy version representation, scoring formula/version, polymorphic references, audit retention, RLS rollout and provider/benchmark licensing/refresh cadence must be explicitly decided before their workflows ship.
+
+
+## Authentication launch policy amendment
+
+- Registration may be open in development. In production, a user must verify their email before login/project access is granted.
+- Verification tokens are single-use, expiring and stored only as hashes.
+- The first `PLATFORM_ADMIN` is created through a one-time secure CLI bootstrap; there is no default admin password or public bootstrap endpoint.
+- Refresh sessions support rotation, revocation and token-family reuse detection.
+- See [`DECISIONS.md`](./DECISIONS.md) and [`DATABASE_SCHEMA.md`](./DATABASE_SCHEMA.md) for supporting records and implementation constraints.

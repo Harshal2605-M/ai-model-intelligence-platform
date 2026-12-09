@@ -3,7 +3,7 @@
 ## Project identity
 You are working on the **AI Model Intelligence & Reliability Platform**. Product promise: **Select the right model. Test the chatbot. Integrate the tests. Prove reliability. Release with confidence.**
 
-This repository is a monorepo. The approved design is the source of truth. Before coding, read the relevant documents: `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_CONTRACTS.md`, `docs/TESTING_STRATEGY.md` and `docs/IMPLEMENTATION_PLAN.md`. Do not rely on chat history or assumptions when a repository document defines the decision.
+This repository is a monorepo. The approved design is the source of truth. Before coding, read the relevant documents: `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE_SCHEMA.md`, `docs/API_CONTRACTS.md`, `docs/TESTING_STRATEGY.md`, `docs/IMPLEMENTATION_PLAN.md` and `docs/DECISIONS.md`. Do not rely on chat history or assumptions when a repository document defines the decision.
 
 ## Product boundary
 - The target chatbot is an existing external system connected through a configurable API. Default testing is black-box; do not require target source-code access.
@@ -47,12 +47,12 @@ This repository is a monorepo. The approved design is the source of truth. Befor
 - Keep frontend API calls in service modules, share typed contracts, and handle loading/error/empty states.
 
 ## Database rules
-- The approved inventory is 51 proposed tables across five domains. See `docs/DATABASE_SCHEMA.md` for fields, constraints, relationships and indexing.
+- The original approved inventory is 51 tables across five implementation domains. The launch schema adds `refresh_sessions` and `email_verification_tokens` (53 planned tables total) and extends `background_jobs`; see `docs/DATABASE_SCHEMA.md` and `docs/DECISIONS.md`.
 - A project-owned child must not reference a parent from another project. Use composite project-aware FK patterns, not just a `project_id` column.
 - Preserve history for benchmark/pricing observations, runs, attempts, evaluations, release decisions and audit.
 - Approved suite versions, connector versions and policy/evaluation snapshots are immutable; edits create a new version/snapshot.
 - Do not interpret missing evidence as zero or false.
-- Do not add or remove schema objects without updating schema documentation and migration tests. Supporting tables for refresh sessions, invitations, verification tokens or evaluator/policy versions require an explicit documented decision.
+- Do not add or remove schema objects without updating schema documentation and migration tests. `refresh_sessions` and `email_verification_tokens` are approved support tables. Invitation and release-policy-version schema remain explicit open decisions; do not invent them.
 
 ## API rules
 - Base path `/api/v1`; Pydantic v2; OpenAPI 3.1 generated from FastAPI.
@@ -80,7 +80,7 @@ This repository is a monorepo. The approved design is the source of truth. Befor
 ## Testing requirements
 Read `docs/TESTING_STRATEGY.md`. Add appropriate unit, integration, contract, database, AI/golden, security, performance and E2E tests. Do not claim a feature is complete because it imports or the server starts. Run targeted tests after each task and the relevant full suite before closing a milestone.
 
-Minimum CI gates: lint/format/type checks → unit tests → migration validation → integration/contract tests → security/dependency checks → container builds → AI golden/regression checks → E2E smoke tests → release policy evaluation. Only PASS promotes.
+Use the same 11 CI quality gates in `docs/TESTING_STRATEGY.md`: (1) lint/format/type checks, (2) unit tests, (3) migration validation, (4) integration/API contract tests, (5) security/dependency checks, (6) backend/frontend container builds, (7) AI golden/regression checks, (8) deploy test environment, (9) E2E smoke tests, (10) release-policy evaluation, and (11) promote only on PASS. BLOCK, ERROR and unresolved REVIEW_REQUIRED fail closed.
 
 ## Claude Code execution protocol
 For every task:
@@ -96,3 +96,9 @@ For every task:
 
 ## Delivery discipline
 The three-day target is not permission to omit required controls silently or claim enterprise readiness. If a feature must be deferred, record it in `docs/IMPLEMENTATION_PLAN.md` with impact and follow-up. The approved technical specification is a design baseline; OpenAPI JSON, deployed infrastructure and working implementation are not considered complete until generated, tested and verified.
+
+
+## Approved implementation decisions
+Read `docs/DECISIONS.md` before implementing authentication, authorization, audit, background jobs or toolchain setup. Python 3.12, Node.js 22, Vite, synchronous SQLAlchemy 2.0 + psycopg 3 and uv are the approved foundation choices. Project non-members receive 404; active members lacking a permission receive 403. Production requires email verification. The first platform administrator is bootstrapped through a one-time secure CLI command.
+
+`background_jobs` is owned by shared task-queue infrastructure and accessed through `JobService`. `audit_events` is owned by Reporting & Audit and accessed through `AuditService`. Domain modules must not directly write either table. Release-policy versioning is an open decision and must not be implemented until `docs/DECISIONS.md` O1 is resolved.

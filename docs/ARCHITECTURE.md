@@ -117,3 +117,15 @@ Where useful, modules use `router.py` (HTTP routes), `schemas.py` (Pydantic), `m
 
 ## 9. Deployment direction
 Local development uses frontend, backend, worker, PostgreSQL, Redis and Qdrant. Future Azure target: Azure Container Apps, Azure Container Registry, Azure Blob Storage, Key Vault, Application Insights/OpenTelemetry, managed PostgreSQL and a selected Qdrant hosting option.
+
+
+## 8. Approved implementation decisions (9 December 2026)
+
+See [`DECISIONS.md`](./DECISIONS.md) for the complete decision record and authorization matrix.
+
+- Toolchain baseline: Python 3.12, Node.js 22, Vite, synchronous SQLAlchemy 2.0 with psycopg 3, uv, Ruff, mypy, pytest and HTTPX.
+- PostgreSQL and Redis run through Docker Compose; Qdrant may be present but idle until knowledge ingestion is implemented.
+- `background_jobs` is owned by shared task-queue infrastructure. Domain modules enqueue/query jobs through `JobService`; only the infrastructure adapter writes job rows.
+- `audit_events` is owned by Reporting & Audit. Day 1 implements an `AuditService` port and minimal writer; Identity/Projects emit events through the port and do not write audit rows directly.
+- Non-members receive 404 for project-owned resources; active members lacking the required role receive 403.
+- Production login requires verified email. The first platform administrator is bootstrapped by a one-time secure CLI command.

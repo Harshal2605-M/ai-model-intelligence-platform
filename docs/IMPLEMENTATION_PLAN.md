@@ -1,96 +1,143 @@
 # Implementation Plan
 
-**Delivery target:** Three days. This is a prioritized execution plan, not a claim of guaranteed enterprise production readiness. Implement one bounded module/task at a time with Claude Code.
+**Delivery target:** Three days for a demonstrable, testable end-to-end slice. The timeline does not guarantee exhaustive production hardening.  
+**Execution mode:** One bounded task per feature branch; inspect, implement, test, review diff, then request approval before the next task.
 
 ## 1. Execution principles
-- Read `CLAUDE.md` and the relevant design documents before every task.
-- Follow dependency order; do not implement all modules in one broad code-generation prompt.
-- For each task: inspect current files → propose changes → implement → run targeted tests → run relevant suite → inspect diff → update docs/status.
-- No invented schema, endpoint, enum, state transition or cross-module table mutation without explicit review.
-- Keep a working end-to-end slice and record deferred hardening honestly.
+- Treat `CLAUDE.md` and the docs under `docs/` as the repository source of truth.
+- No silent schema, route, role, state or architecture changes. Update docs and migrations together.
+- Keep the monolith modular; business modules call service interfaces for shared jobs/audit/storage/provider concerns.
+- All project-owned resources require membership authorization; non-members receive 404, members with insufficient roles receive 403.
+- Only release decision `PASS` allows promotion.
+- Each task must report files changed, exact commands run, test results, limitations and next dependency-ready task.
 
 ## 2. Dependency order
-1. Repository/configuration/shared infrastructure.
-2. Database engine, migrations and common ORM conventions.
-3. Identity, authentication, projects and authorization.
-4. Storage abstraction and background-job foundation.
-5. Model catalog and benchmark evidence.
-6. Model Advisor.
-7. Knowledge ingestion and vector retrieval.
-8. Test generation and evidence validation.
-9. Test suite review, approval and versioning.
-10. Chatbot connector and connection test.
-11. Test execution and response capture.
-12. Evaluation engine.
-13. Failure diagnosis and regression.
-14. Release policy and CI gate.
-15. Reports, audit, observability, security and E2E hardening.
+1. Documentation baseline and approved decisions (complete before coding).
+2. T1 backend application foundation.
+3. T2 database and Docker infrastructure foundation.
+4. T3 identity, refresh sessions, email verification and platform-role seed/bootstrap.
+5. T4 projects, memberships, authorization and minimal audit service.
+6. T5 local storage adapter and safety tests.
+7. T6 shared Celery/Redis job infrastructure and job status API.
+8. T7 model catalog and benchmark foundation.
+9. T8 frontend scaffold and API client.
+10. T9 GitHub Actions quality gates.
 
-## 3. Day 1 — Foundation
-### Tasks
-- Initialize monorepo, branch strategy, `.gitignore`, `.env.example`, README and Docker Compose.
-- Scaffold FastAPI app, React/TypeScript frontend, configuration and health endpoints.
-- Configure PostgreSQL, SQLAlchemy 2.0, Alembic and UUID/time/JSON conventions.
-- Implement common error envelope, request ID, logging and configuration validation.
-- Implement password hashing (Argon2id), access/refresh token design and identity/project membership authorization. Confirm refresh-session persistence before implementing rotation/revocation.
-- Implement project creation with OWNER membership in one transaction and owner-retention rules.
-- Implement local storage adapter and storage factory; keep Azure Blob as future adapter.
-- Implement Celery + Redis worker skeleton and durable job status.
-- Add model provider/model/version/capability and benchmark source/definition/observation foundation.
-- Establish GitHub Actions lint/type/unit/migration checks.
-### Exit criteria
-- Backend and frontend boot.
-- PostgreSQL migrations apply cleanly.
-- Auth/project authorization and tenant-isolation tests pass.
-- Local upload/storage safety tests pass.
-- Basic catalog and benchmark APIs work.
+## 3. Day 1 — Backend, database and identity foundation
+
+### T1 — Backend application foundation
+**Scope:** backend skeleton only; no database, authentication or frontend.
+
+- FastAPI app factory and `/api/v1` router.
+- Pydantic settings and environment validation.
+- Standard success/error envelopes.
+- Request ID middleware; preserve valid UUID input and replace malformed/missing values.
+- Structured logging with secret/token/cookie redaction.
+- Liveness endpoint and unit/contract tests.
+- Python 3.12, uv, Ruff, mypy, pytest and HTTPX configuration.
+
+**Acceptance:** app starts; liveness returns 200 in success envelope; `X-Request-ID` is present; 404/422/500 responses use the error envelope; non-development startup rejects placeholder secret and `DEBUG=true`; logs redact sensitive fields; Ruff, mypy and pytest pass.
+
+### T2 — Database and local infrastructure foundation
+- Docker Compose services for PostgreSQL and Redis; Qdrant may be included but idle until needed.
+- SQLAlchemy 2.0 synchronous engine/session using psycopg 3.
+- Declarative base, naming conventions, UUID/timestamp conventions and transaction/session dependencies.
+- Alembic configuration and initial migration smoke test against disposable PostgreSQL.
+- Readiness endpoint checks PostgreSQL and Redis; liveness remains independent of dependencies.
+
+**Acceptance:** Compose services become healthy; migration upgrade/downgrade test passes; DB session lifecycle and readiness tests pass.
+
+### T3 — Identity and authentication
+- Users/platform roles and seeds (`PLATFORM_ADMIN`, `STANDARD_USER`).
+- Argon2id password hashing.
+- Short-lived access JWTs; hashed refresh-session persistence, rotation, logout/revocation and reuse detection.
+- Email verification token persistence; development bypass only by explicit setting; production requires verified email.
+- One-time secure CLI bootstrap for first platform administrator.
+- `/auth/register`, `/auth/verify-email`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`.
+
+**Acceptance:** password hashes are Argon2id; raw tokens never persist/log; refresh rotation/revocation/reuse tests pass; expired/consumed verification tokens fail; production login blocks unverified users; bootstrap is not exposed over HTTP.
+
+### T4 — Projects, memberships, authorization and audit
+- Projects/memberships; project creation and OWNER membership in one transaction.
+- Enforce at least one active OWNER and transactional ownership transfer.
+- Role matrix from `DECISIONS.md`; self-approval restriction is applied when suite review is implemented.
+- Resource-to-project lookup for un-nested IDs; 404 for non-members, 403 for members without permission.
+- `AuditService` interface and minimal writer to `audit_events`; Identity/Projects emit events through it.
+- Cross-project composite FK and authorization tests.
+
+**Acceptance:** no project without owner membership; cannot remove last owner; cross-project access denied; non-member/member status distinction correct; sensitive membership changes audited with redaction.
+
+### T5 — Local storage adapter
+- Storage interface, local filesystem adapter and factory.
+- Persist relative `storage_key`; config `STORAGE_BACKEND=local`, `LOCAL_STORAGE_PATH=./storage`.
+- Validate extension, MIME/content, size, generated filename and path traversal.
+
+**Acceptance:** adapter contract tests pass; files cannot escape configured storage root; storage data excluded from Git.
+
+### T6 — Shared background job infrastructure
+- Celery app and Redis broker.
+- `JobService` and shared infrastructure repository for `background_jobs`.
+- Persist initiating user, project, progress, retries, timestamps and cooperative cancellation.
+- `GET /jobs/{job_id}` with requester/project authorization.
+
+**Acceptance:** jobs are durable/observable; duplicate delivery does not create unsafe duplicate effects; progress and cancellation persist; project/global job visibility follows authorization rules.
+
+### T7 — Model catalog and benchmark foundation
+- Add providers, models, model versions, capabilities, benchmark sources/definitions/observations and pricing observations.
+- Admin ingestion/read APIs and provenance/uniqueness tests.
+
+**Acceptance:** model/catalog and benchmark records preserve source provenance; unknown values remain unknown; catalog APIs work.
+
+### T8 — Frontend scaffold
+- Vite + React + TypeScript + Tailwind.
+- API client/service layer and typed envelope contracts.
+- Basic application shell and login screen; no feature dashboard scope creep.
+
+**Acceptance:** frontend builds; API base URL comes from environment; loading/error states and typed API client are present.
+
+### T9 — GitHub Actions
+- Ruff lint/format, mypy, pytest, migration validation and container builds.
+- Extend protected workflows with integration/contract/security/AI golden/E2E/release gates as those modules arrive.
+
+**Acceptance:** PR workflow runs reproducibly and blocks on failures; release promotion only on PASS.
+
+### Day 1 exit criteria
+- Backend app and tests pass.
+- PostgreSQL/Redis Compose services and migrations pass.
+- Authentication and project isolation work with tests.
+- Audit/job/storage boundaries are established or explicitly deferred with impact recorded.
 
 ## 4. Day 2 — Core workflows
-### Tasks
-- Implement recommendation request/run/candidate persistence, hard filters, configurable scoring and evidence snapshots.
-- Implement document upload/versioning, extraction, chunking, embeddings and project-filtered Qdrant retrieval.
-- Implement bounded LangGraph generation workflow; store prompt/graph/provider/model versions.
-- Implement evidence validation, duplicate/quality checks and candidate review.
-- Implement immutable test-suite versions and approval.
-- Implement configurable REST chatbot connector, secret references, request/response mapping, SSRF defenses and connection test.
-- Implement async test execution, attempts, responses, retry policy and cancellation.
-- Implement initial deterministic evaluators plus calibrated LLM judge adapter.
-### Exit criteria
-- A knowledge document can produce evidence-backed test candidates.
-- A reviewer can approve a versioned suite.
-- An approved suite can execute against a connected chatbot.
-- Responses and initial evaluation results persist and are inspectable.
+- Model Advisor and evidence-backed recommendation scoring.
+- Document ingestion, extraction/chunking and Qdrant project filters.
+- LangGraph test generation, evidence validation, duplicate/quality checks and human review.
+- Immutable suite versioning and export.
+- REST chatbot connector, secret references and SSRF defenses.
+- Async execution, attempts/responses and initial deterministic evaluation.
+
+**Exit criteria:** a document produces reviewed tests; an approved suite executes against a connected chatbot; results persist with request/job/trace linkage.
 
 ## 5. Day 3 — Reliability and release
-### Tasks
-- Implement failure diagnosis with observed-fact vs hypothesis distinction.
-- Implement compatible-run regression comparison and mismatch reporting.
-- Implement versioned release policies, persisted decisions and server-side rule evaluation.
-- Implement CI API/CLI integration; only PASS permits promotion.
-- Implement reports, audit events and request/job/run trace linkage.
-- Add golden datasets, adversarial/security tests, tenant-isolation tests and regression tests.
-- Add performance smoke tests, provider timeout/rate-limit handling and operational dashboards/telemetry.
-- Validate Docker builds, environment configuration and deployment smoke tests.
-- Document known limitations, deferred controls and operational runbook.
-### Exit criteria
-- End-to-end path works: upload → generate → review → approve → connect → execute → evaluate → release decision.
-- BLOCK, ERROR and unresolved REVIEW_REQUIRED fail closed.
-- Core security, contract, database, golden and E2E tests pass.
-- Build/deployment artifacts and monitoring are verified; limitations are documented.
+- LLM-judge calibration and evaluation snapshots.
+- Failure diagnosis, regression comparison and reports.
+- Finalize immutable release-policy-version schema before coding release policy APIs (see `DECISIONS.md`, O1).
+- Release policy evaluation and CI gate; security/adversarial tests; golden dataset; performance smoke tests; observability and deployment validation.
+
+**Exit criteria:** a pipeline can execute tests, evaluate them, compare regressions and enforce `PASS`/`BLOCK`/`REVIEW_REQUIRED`/`ERROR` with traceable evidence. Only PASS promotes.
 
 ## 6. Task acceptance checklist
-- [ ] Scope and relevant schema/API clauses identified.
+- [ ] Relevant design sections inspected; task scope restated.
 - [ ] Existing code inspected; planned file changes stated before editing.
 - [ ] Authorization and project scope enforced.
 - [ ] Validation, error handling and observability included.
 - [ ] Unit and relevant integration/contract tests added.
 - [ ] Migrations and rollback behavior reviewed.
 - [ ] No secrets or unsafe file/network behavior introduced.
-- [ ] Tests run and results reported.
+- [ ] Exact tests/lint/type commands run and results reported.
 - [ ] Diff reviewed; docs updated.
-- [ ] No unrelated changes.
+- [ ] No unrelated changes; wait for owner approval before next task.
 
 ## 7. Risk and scope management
-- The three-day timeline can deliver a demonstrable, testable end-to-end slice; it cannot guarantee exhaustive benchmark coverage, full production hardening, security certification or multi-region scale.
-- Prioritize the complete core workflow over superficial implementation of every dashboard and integration. Keep interfaces and module boundaries ready for later completion.
-- Treat provider APIs, benchmark licensing, email delivery, Azure hosting choices and policy/evaluator versioning as explicit decisions.
+- Three days can deliver a demonstrable, testable end-to-end slice; it cannot guarantee exhaustive benchmark coverage, full production hardening, security certification or multi-region scale.
+- If time runs short, defer polish and secondary dashboards before tenant isolation, evidence provenance, test execution, evaluation correctness or fail-closed release behavior.
+- Record every deferral with impact and follow-up. Do not silently skip quality gates.
