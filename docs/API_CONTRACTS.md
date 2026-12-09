@@ -19,6 +19,7 @@
 - Concurrency: immutable versions; explicit version creation or optimistic concurrency for mutable resources.
 - Errors: stable machine-readable codes; never leak stack traces, secrets or internal details.
 - Observability: propagate `request_id` and trace context into workers and downstream calls.
+- Request ID: every response, success or error, includes an `X-Request-ID` header equal to `meta.request_id`. A client-supplied `X-Request-ID` is preserved when it is a canonical hyphenated UUID (returned in lower case); a missing or malformed value is replaced with a server-generated UUID.
 
 ## 2. Success envelope
 
@@ -44,6 +45,29 @@
 }
 ```
 
+### 3.1 Error-code catalog
+
+Clients must branch on `error.code`; `error.message` is human-readable text.
+
+| Code | HTTP status | Returned when | Behavior |
+|---|---|---|---|
+| `RESOURCE_NOT_FOUND` | 404 | No route matches the request path, or a resource is not found or is concealed from a non-member | Message: "The requested resource was not found."; `details` is empty. |
+| `METHOD_NOT_ALLOWED` | 405 | The path exists but does not support the HTTP method | Message: "The HTTP method is not allowed for this resource."; `details` is empty; the `Allow` response header lists the supported methods. |
+| `VALIDATION_ERROR` | 422 | Path, query, header or body parameters fail Pydantic validation, including a malformed JSON body | Message: "The request failed validation."; `details` contains one item per failed field. The rejected input value is never echoed. |
+| `INTERNAL_ERROR` | 500 | An unexpected, unhandled server error occurs | Message: "An unexpected internal error occurred."; `details` is empty. Exception type, message and stack trace are never returned, in any environment; they are logged server-side with the request ID. |
+
+Each `VALIDATION_ERROR` detail item has this shape:
+
+```json
+{
+  "field": "body.name",
+  "message": "Field required",
+  "type": "missing"
+}
+```
+
+`field` is the dotted location of the failing value (for example `query.limit` or `body.quantity`), `message` describes the failure, and `type` is the machine-readable validation error type (for example `missing`, `int_parsing` or `json_invalid`).
+
 ## 4. HTTP status conventions
 
 | Status | Meaning |
@@ -56,6 +80,7 @@
 | 401 | Authentication required or invalid |
 | 403 | Active member lacks required permission |
 | 404 | Resource not found or intentionally concealed from non-member |
+| 405 | HTTP method not allowed for the resource |
 | 409 | Version conflict or invalid state transition |
 | 422 | Schema/semantic validation failure |
 | 429 | Rate limit exceeded |
@@ -87,6 +112,7 @@ This catalog preserves the route surface from the approved technical specificati
 
 | Method | Endpoint | Purpose | Permission | Success |
 |---|---|---|---|---|
+| `GET` | `/health/live` | Liveness probe | Public | `200` |
 | `POST` | `/auth/register` | Register account | Public | `201` |
 | `POST` | `/auth/verify-email` | Verify email address using a single-use token | Public | `200` |
 | `POST` | `/auth/login` | Authenticate user | Public | `200` |
@@ -313,6 +339,29 @@ The backend computes the decision from persisted run/evaluation/regression data 
 ```
 
 Job status access follows the ownership rules in Section 5. Progress is persisted in `background_jobs.progress`; the initiating user is persisted in `background_jobs.initiated_by`.
+
+### 7.5 Liveness probe
+
+`GET /api/v1/health/live`
+
+- Authentication: none (Public).
+- Optional request header: `X-Request-ID: <uuid>`
+
+Reports that the API process is running and able to serve HTTP requests. It does not check PostgreSQL, Redis or any other dependency; dependency checks belong to a separate readiness endpoint.
+
+`200 OK`
+
+Header: `X-Request-ID: <request-uuid>`
+
+```json
+{
+  "success": true,
+  "data": { "status": "ok" },
+  "meta": { "request_id": "request-uuid" }
+}
+```
+
+`meta.request_id` always equals the `X-Request-ID` response header. Request ID handling follows the Request ID rule in Section 1. Other methods on this path return `405 METHOD_NOT_ALLOWED`.
 
 ## 8. OpenAPI 3.1 requirements
 - FastAPI generates the canonical OpenAPI 3.1 document from Pydantic request/response models.

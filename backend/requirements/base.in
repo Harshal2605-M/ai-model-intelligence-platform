@@ -1,0 +1,6 @@
+# Runtime dependencies for the backend. Pin with:
+#   uv pip compile requirements/base.in --python-version 3.12 -o requirements/base.txt
+fastapi>=0.115,<1
+pydantic>=2.9,<3
+pydantic-settings>=2.6,<3
+uvicorn>=0.32,<1
