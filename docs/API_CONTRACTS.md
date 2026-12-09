@@ -54,6 +54,7 @@ Clients must branch on `error.code`; `error.message` is human-readable text.
 | `RESOURCE_NOT_FOUND` | 404 | No route matches the request path, or a resource is not found or is concealed from a non-member | Message: "The requested resource was not found."; `details` is empty. |
 | `METHOD_NOT_ALLOWED` | 405 | The path exists but does not support the HTTP method | Message: "The HTTP method is not allowed for this resource."; `details` is empty; the `Allow` response header lists the supported methods. |
 | `VALIDATION_ERROR` | 422 | Path, query, header or body parameters fail Pydantic validation, including a malformed JSON body | Message: "The request failed validation."; `details` contains one item per failed field. The rejected input value is never echoed. |
+| `DEPENDENCY_UNAVAILABLE` | 503 | A required dependency is unreachable (readiness probe) | Message: "A required dependency is unavailable."; `details` contains one item per unavailable dependency: `{"field": "<dependency>", "message": "Dependency is unavailable.", "type": "dependency_unavailable"}`. Connection strings, hosts and driver errors are never returned. |
 | `INTERNAL_ERROR` | 500 | An unexpected, unhandled server error occurs | Message: "An unexpected internal error occurred."; `details` is empty. Exception type, message and stack trace are never returned, in any environment; they are logged server-side with the request ID. |
 
 Each `VALIDATION_ERROR` detail item has this shape:
@@ -113,6 +114,7 @@ This catalog preserves the route surface from the approved technical specificati
 | Method | Endpoint | Purpose | Permission | Success |
 |---|---|---|---|---|
 | `GET` | `/health/live` | Liveness probe | Public | `200` |
+| `GET` | `/health/ready` | Readiness probe (PostgreSQL and Redis) | Public | `200` |
 | `POST` | `/auth/register` | Register account | Public | `201` |
 | `POST` | `/auth/verify-email` | Verify email address using a single-use token | Public | `200` |
 | `POST` | `/auth/login` | Authenticate user | Public | `200` |
@@ -362,6 +364,43 @@ Header: `X-Request-ID: <request-uuid>`
 ```
 
 `meta.request_id` always equals the `X-Request-ID` response header. Request ID handling follows the Request ID rule in Section 1. Other methods on this path return `405 METHOD_NOT_ALLOWED`.
+
+### 7.6 Readiness probe
+
+`GET /api/v1/health/ready`
+
+- Authentication: none (Public).
+- Optional request header: `X-Request-ID: <uuid>`
+
+Reports whether this instance can serve traffic: PostgreSQL must answer a trivial query and Redis must answer `PING`, each within its configured timeout. Use it to route traffic, not to restart containers; liveness (7.5) is the restart signal.
+
+`200 OK`
+
+```json
+{
+  "success": true,
+  "data": { "status": "ready", "checks": { "database": "ok", "redis": "ok" } },
+  "meta": { "request_id": "request-uuid" }
+}
+```
+
+`503 Service Unavailable` (`DEPENDENCY_UNAVAILABLE`, see 3.1), listing only the unavailable dependencies:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "DEPENDENCY_UNAVAILABLE",
+    "message": "A required dependency is unavailable.",
+    "details": [
+      { "field": "redis", "message": "Dependency is unavailable.", "type": "dependency_unavailable" }
+    ]
+  },
+  "meta": { "request_id": "request-uuid" }
+}
+```
+
+Both responses carry the `X-Request-ID` header. The failure reason is logged server-side with the request ID and exception type only.
 
 ## 8. OpenAPI 3.1 requirements
 - FastAPI generates the canonical OpenAPI 3.1 document from Pydantic request/response models.

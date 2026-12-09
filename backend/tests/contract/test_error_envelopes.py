@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.core.request_context import REQUEST_ID_HEADER
-from app.main import create_app
+from app.main import close_app_resources, create_app
 from tests.helpers import LEAKY_EXCEPTION_MESSAGE, add_test_routes, api_client, make_settings
 
 pytestmark = pytest.mark.anyio
@@ -99,8 +99,11 @@ async def test_unhandled_exception_returns_generic_500(client: httpx.AsyncClient
 async def test_debug_setting_does_not_expose_tracebacks() -> None:
     app = create_app(make_settings(debug=True))
     add_test_routes(app)
-    async with api_client(app) as client:
-        response = await client.get("/api/v1/_test/boom")
+    try:
+        async with api_client(app) as client:
+            response = await client.get("/api/v1/_test/boom")
+    finally:
+        close_app_resources(app)
 
     _assert_error_envelope(response, 500, "INTERNAL_ERROR")
     assert "Traceback" not in response.text

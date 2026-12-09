@@ -41,3 +41,6 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 filterwarnings = ["error"]
+markers = [
+    "integration: needs Docker for disposable PostgreSQL/Redis containers (skipped without Docker unless REQUIRE_INTEGRATION_TESTS=1)",
+]

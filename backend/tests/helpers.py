@@ -13,6 +13,14 @@ from app.shared.schemas import ErrorDetail
 TEST_SECRET_KEY = "test-only-secret-key-0123456789abcdef0123"
 LEAKY_EXCEPTION_MESSAGE = "db connection failed: password=hunter2 at /srv/internal/path.py"
 
+# Default dependencies are deliberately unreachable (nothing listens on port 1), so
+# tests never touch a developer's real database and readiness fails for real.
+UNREACHABLE_DB_PASSWORD = "unreachable-db-password-123"
+UNREACHABLE_DATABASE_URL = (
+    f"postgresql+psycopg://test_user:{UNREACHABLE_DB_PASSWORD}@127.0.0.1:1/test_db"
+)
+UNREACHABLE_REDIS_URL = "redis://127.0.0.1:1/0"
+
 
 def make_settings(**overrides: Any) -> Settings:
     """Settings independent of the developer's environment and `.env` file."""
@@ -22,6 +30,11 @@ def make_settings(**overrides: Any) -> Settings:
         "debug": False,
         "api_v1_prefix": "/api/v1",
         "secret_key": TEST_SECRET_KEY,
+        "database_url": UNREACHABLE_DATABASE_URL,
+        "database_connect_timeout_seconds": 2,
+        "database_pool_timeout_seconds": 2,
+        "redis_url": UNREACHABLE_REDIS_URL,
+        "redis_timeout_seconds": 1,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)

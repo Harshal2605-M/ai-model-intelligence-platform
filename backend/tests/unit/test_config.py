@@ -5,7 +5,12 @@ from pydantic import ValidationError
 
 from app.config import AppEnvironment, Settings, get_settings, is_placeholder_secret
 from app.main import create_app
-from tests.helpers import TEST_SECRET_KEY, make_settings
+from tests.helpers import (
+    TEST_SECRET_KEY,
+    UNREACHABLE_DATABASE_URL,
+    UNREACHABLE_REDIS_URL,
+    make_settings,
+)
 
 ENV_EXAMPLE_PLACEHOLDER = "replace-with-a-secure-random-secret"
 NON_DEVELOPMENT = ["test", "staging", "production"]
@@ -13,6 +18,7 @@ NON_DEVELOPMENT = ["test", "staging", "production"]
 
 @pytest.fixture
 def clean_settings_cache() -> Iterator[None]:
+    """Reset the cached settings around tests that load them from the environment."""
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -107,11 +113,15 @@ def test_settings_load_from_environment_variables(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("DEBUG", "false")
     monkeypatch.setenv("SECRET_KEY", TEST_SECRET_KEY)
     monkeypatch.setenv("API_V1_PREFIX", "/api/v1")
+    monkeypatch.setenv("DATABASE_URL", UNREACHABLE_DATABASE_URL)
+    monkeypatch.setenv("REDIS_URL", UNREACHABLE_REDIS_URL)
 
     settings = get_settings()
 
     assert settings.app_env is AppEnvironment.PRODUCTION
     assert settings.secret_key.get_secret_value() == TEST_SECRET_KEY
+    assert settings.database_url.get_secret_value() == UNREACHABLE_DATABASE_URL
+    assert settings.redis_url.get_secret_value() == UNREACHABLE_REDIS_URL
 
 
 @pytest.mark.usefixtures("clean_settings_cache")
@@ -125,6 +135,9 @@ def test_production_startup_fails_with_unsafe_environment(
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("DEBUG", debug)
     monkeypatch.setenv("SECRET_KEY", secret)
+    # Valid dependency URLs, so the failure is caused only by the unsafe setting.
+    monkeypatch.setenv("DATABASE_URL", UNREACHABLE_DATABASE_URL)
+    monkeypatch.setenv("REDIS_URL", UNREACHABLE_REDIS_URL)
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match=r"DEBUG must be false|SECRET_KEY must be"):
         create_app()

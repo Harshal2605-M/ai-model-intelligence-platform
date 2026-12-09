@@ -10,8 +10,20 @@ from fastapi import FastAPI
 
 from app.config import Settings
 from app.core.logging import JsonFormatter
-from app.main import create_app
+from app.main import close_app_resources, create_app
 from tests.helpers import add_test_routes, api_client, make_settings
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _detach_app_log_handler_at_exit() -> Iterator[None]:
+    """`configure_logging` binds its handler to the current `sys.stdout`, which during
+    tests is pytest's capture stream. Pytest closes that stream at session end, but
+    Testcontainers still logs from an exit hook afterwards; detach the handler first."""
+    yield
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        if handler.get_name() == "app.json":
+            root.removeHandler(handler)
 
 
 @pytest.fixture
@@ -25,10 +37,12 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-def app(settings: Settings) -> FastAPI:
+def app(settings: Settings) -> Iterator[FastAPI]:
     application = create_app(settings)
     add_test_routes(application)
-    return application
+    yield application
+    # The in-process client does not run the lifespan, so release pools here.
+    close_app_resources(application)
 
 
 @pytest.fixture
